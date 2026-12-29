@@ -26,7 +26,22 @@ export async function GET(req: NextRequest) {
       },
       take: 100,
       orderBy: { receivedAt: "desc" },
-      include: {
+      select: {
+        id: true,
+        eventId: true,
+        sponsorId: true,
+        messageId: true,
+        direction: true,
+        channel: true,
+        sender: true,
+        recipient: true,
+        subject: true,
+        body: true,
+        extractedData: true,
+        status: true,
+        receivedAt: true,
+        createdAt: true,
+        updatedAt: true,
         sponsor: {
           select: { id: true, name: true, company: true },
         },
