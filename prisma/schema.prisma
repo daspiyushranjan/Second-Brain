@@ -1,0 +1,560 @@
+// Second Brain Prisma Database Schema
+// Database: Supabase-hosted PostgreSQL with pgvector
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  directUrl  = env("DIRECT_URL")
+  extensions = [vector]
+}
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions", "relationJoins"]
+}
+
+// -----------------------------------------------------------------------------
+// 1. User & Authentication
+// -----------------------------------------------------------------------------
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  name      String?
+  role      UserRole @default(ORGANIZER)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  events         EventOrganizer[]
+  activityLogs   ActivityLog[]
+  approvalsGiven Approval[]
+
+  @@map("users")
+}
+
+enum UserRole {
+  ADMIN
+  ORGANIZER
+  MEMBER
+  VIEWER
+}
+
+// -----------------------------------------------------------------------------
+// 2. Events (Central Entity)
+// -----------------------------------------------------------------------------
+model Event {
+  id          String      @id @default(uuid())
+  name        String
+  slug        String      @unique
+  description String?     @db.Text
+  startDate   DateTime?
+  endDate     DateTime?
+  location    String?
+  status      EventStatus @default(PLANNING)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  organizers      EventOrganizer[]
+  sponsors        Sponsor[]
+  commitments     SponsorCommitment[]
+  communications  Communication[]
+  documents       Document[]
+  knowledgeChunks KnowledgeChunk[]
+  plans           Plan[]
+  tasks           Task[]
+  workflows       Workflow[]
+  agentRuns       AgentRun[]
+  activityLogs    ActivityLog[]
+
+  @@index([status])
+  @@map("events")
+}
+
+model EventOrganizer {
+  id        String   @id @default(uuid())
+  eventId   String
+  userId    String
+  role      String   @default("lead")
+  createdAt DateTime @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+  @@map("event_organizers")
+}
+
+enum EventStatus {
+  PLANNING
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+}
+
+// -----------------------------------------------------------------------------
+// 3. Sponsors & Commitments
+// -----------------------------------------------------------------------------
+model Sponsor {
+  id           String        @id @default(uuid())
+  eventId      String
+  name         String
+  company      String
+  contactName  String?
+  contactEmail String?
+  contactPhone String?
+  status       SponsorStatus @default(PROSPECT)
+  notes        String?       @db.Text
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  event          Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  commitments    SponsorCommitment[]
+  communications Communication[]
+
+  @@index([eventId, status])
+  @@map("sponsors")
+}
+
+enum SponsorStatus {
+  PROSPECT
+  CONTACTED
+  IN_DISCUSSION
+  COMMITTED
+  CONFIRMED
+  DECLINED
+}
+
+model SponsorCommitment {
+  id            String           @id @default(uuid())
+  sponsorId     String
+  eventId       String
+  tier          SponsorTier      @default(SILVER)
+  amount        Decimal          @db.Decimal(12, 2)
+  currency      String           @default("USD")
+  deliverables  String?          @db.Text
+  status        CommitmentStatus @default(PROPOSED)
+  agreementDate DateTime?
+  notes         String?          @db.Text
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  sponsor Sponsor @relation(fields: [sponsorId], references: [id], onDelete: Cascade)
+  event   Event   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([sponsorId])
+  @@index([eventId])
+  @@map("sponsor_commitments")
+}
+
+enum SponsorTier {
+  TITLE
+  PLATINUM
+  GOLD
+  SILVER
+  BRONZE
+  IN_KIND
+  COMMUNITY
+}
+
+enum CommitmentStatus {
+  PROPOSED
+  AGREED
+  FULFILLED
+  CANCELLED
+}
+
+// -----------------------------------------------------------------------------
+// 4. Communications (Emails & Messages)
+// -----------------------------------------------------------------------------
+model Communication {
+  id            String                 @id @default(uuid())
+  eventId       String?
+  sponsorId     String?
+  messageId     String?                @unique
+  direction     CommunicationDirection @default(INBOUND)
+  channel       CommunicationChannel   @default(EMAIL)
+  sender        String
+  recipient     String
+  subject       String?
+  body          String                 @db.Text
+  rawPayload    Json?
+  extractedData Json?
+  status        CommunicationStatus    @default(RECEIVED)
+  receivedAt    DateTime               @default(now())
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+
+  event   Event?   @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  sponsor Sponsor? @relation(fields: [sponsorId], references: [id], onDelete: SetNull)
+
+  @@index([eventId])
+  @@index([sponsorId])
+  @@index([status])
+  @@index([receivedAt(sort: Desc)])
+  @@index([status, receivedAt(sort: Desc)])
+  @@map("communications")
+}
+
+enum CommunicationDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum CommunicationChannel {
+  EMAIL
+  MESSAGE
+  SLACK
+  WEBHOOK
+}
+
+enum CommunicationStatus {
+  RECEIVED
+  PROCESSED
+  REPLIED
+  ARCHIVED
+}
+
+// -----------------------------------------------------------------------------
+// 5. Knowledge Base & Vector Embeddings (pgvector)
+// -----------------------------------------------------------------------------
+model Document {
+  id        String         @id @default(uuid())
+  eventId   String?
+  title     String
+  fileType  String?
+  fileUrl   String?
+  fileSize  Int?
+  rawText   String?        @db.Text
+  status    DocumentStatus @default(UPLOADED)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  event  Event?           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  chunks KnowledgeChunk[]
+
+  @@index([eventId])
+  @@map("documents")
+}
+
+enum DocumentStatus {
+  UPLOADED
+  PARSING
+  INDEXED
+  FAILED
+}
+
+model KnowledgeChunk {
+  id         String                                @id @default(uuid())
+  documentId String?
+  eventId    String?
+  title      String?
+  content    String                                @db.Text
+  embedding  Unsupported("vector(1536)")?
+  chunkIndex Int                                   @default(0)
+  tokenCount Int?
+  metadata   Json?
+  createdAt  DateTime                              @default(now())
+  updatedAt  DateTime                              @updatedAt
+
+  document Document? @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  event    Event?    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([documentId])
+  @@index([eventId])
+  @@map("knowledge_chunks")
+}
+
+// -----------------------------------------------------------------------------
+// 6. Plans, Tasks & Task Dependencies
+// -----------------------------------------------------------------------------
+model Plan {
+  id           String     @id @default(uuid())
+  eventId      String
+  title        String
+  goal         String     @db.Text
+  summary      String?    @db.Text
+  status       PlanStatus @default(DRAFT)
+  conflicts    Json?
+  missingInfo  Json?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  event Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  tasks Task[]
+
+  @@index([eventId])
+  @@map("plans")
+}
+
+enum PlanStatus {
+  DRAFT
+  IN_PROGRESS
+  APPROVED
+  COMPLETED
+  CANCELLED
+}
+
+model Task {
+  id               String       @id @default(uuid())
+  eventId          String
+  planId           String?
+  title            String
+  description      String?      @db.Text
+  priority         TaskPriority @default(MEDIUM)
+  status           TaskStatus   @default(TODO)
+  deadline         DateTime?
+  assignedTo       String?
+  requiresApproval Boolean      @default(false)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  event        Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  plan         Plan?            @relation(fields: [planId], references: [id], onDelete: SetNull)
+  dependencies TaskDependency[] @relation("TaskRequires")
+  dependents   TaskDependency[] @relation("DependentTasks")
+  approvals    Approval[]
+
+  @@index([eventId, status])
+  @@index([planId])
+  @@map("tasks")
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  WAITING_APPROVAL
+  DONE
+  BLOCKED
+}
+
+model TaskDependency {
+  id              String         @id @default(uuid())
+  taskId          String
+  dependsOnTaskId String
+  type            DependencyType @default(BLOCKS)
+  createdAt       DateTime       @default(now())
+
+  task            Task @relation("TaskRequires", fields: [taskId], references: [id], onDelete: Cascade)
+  dependsOnTask   Task @relation("DependentTasks", fields: [dependsOnTaskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, dependsOnTaskId])
+  @@map("task_dependencies")
+}
+
+enum DependencyType {
+  BLOCKS
+  RELIES_ON
+}
+
+// -----------------------------------------------------------------------------
+// 7. Agent Runs, Workflows & Workflow Steps
+// -----------------------------------------------------------------------------
+model AgentRun {
+  id                  String         @id @default(uuid())
+  agentName           String
+  triggerType         String
+  eventId             String?
+  workflowId          String?
+  status              AgentRunStatus @default(RUNNING)
+  input               Json
+  output              Json?
+  error               Json?
+  executionDurationMs Int?
+  createdAt           DateTime       @default(now())
+  completedAt         DateTime?
+
+  event     Event?     @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  workflow  Workflow?  @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+  approvals Approval[]
+
+  @@index([agentName])
+  @@index([status])
+  @@index([eventId])
+  @@map("agent_runs")
+}
+
+enum AgentRunStatus {
+  RUNNING
+  WAITING_APPROVAL
+  COMPLETED
+  FAILED
+}
+
+model Workflow {
+  id        String         @id @default(uuid())
+  eventId   String?
+  title     String
+  trigger   String
+  status    WorkflowStatus @default(PENDING)
+  context   Json?
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  event     Event?         @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  steps     WorkflowStep[]
+  agentRuns AgentRun[]
+  approvals Approval[]
+
+  @@index([eventId, status])
+  @@map("workflows")
+}
+
+enum WorkflowStatus {
+  PENDING
+  RUNNING
+  PAUSED_FOR_APPROVAL
+  COMPLETED
+  FAILED
+}
+
+model WorkflowStep {
+  id          String             @id @default(uuid())
+  workflowId  String
+  agentName   String
+  stepOrder   Int
+  status      WorkflowStepStatus @default(PENDING)
+  input       Json?
+  output      Json?
+  createdAt   DateTime           @default(now())
+  completedAt DateTime?
+
+  workflow Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@unique([workflowId, stepOrder])
+  @@map("workflow_steps")
+}
+
+enum WorkflowStepStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  SKIPPED
+}
+
+// -----------------------------------------------------------------------------
+// 8. Human Approvals (Human-in-the-Loop Gate)
+// -----------------------------------------------------------------------------
+model Approval {
+  id               String         @id @default(uuid())
+  workflowId       String?
+  taskId           String?
+  agentRunId       String?
+  requestedByAgent String
+  actionType       String
+  description      String         @db.Text
+  payload          Json
+  status           ApprovalStatus @default(PENDING)
+  decisionReason   String?        @db.Text
+  decidedByUserId  String?
+  decidedAt        DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  workflow  Workflow? @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+  task      Task?     @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  agentRun  AgentRun? @relation(fields: [agentRunId], references: [id], onDelete: SetNull)
+  decidedBy User?     @relation(fields: [decidedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@map("approvals")
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// -----------------------------------------------------------------------------
+// 9. Verification Records (Independent Proof & Evidence)
+// -----------------------------------------------------------------------------
+model VerificationRecord {
+  id                 String             @id @default(uuid())
+  actionType         String
+  targetService      String
+  recordId           String
+  agentRunId         String?
+  status             VerificationStatus @default(PENDING)
+  evidence           Json
+  discrepancy        Json?
+  recoverySuggestion String?            @db.Text
+  verifiedAt         DateTime?
+  createdAt          DateTime           @default(now())
+
+  @@index([targetService, recordId])
+  @@index([status])
+  @@map("verification_records")
+}
+
+enum VerificationStatus {
+  VERIFIED
+  FAILED
+  PENDING
+}
+
+// -----------------------------------------------------------------------------
+// 10. Activity Log
+// -----------------------------------------------------------------------------
+model ActivityLog {
+  id         String               @id @default(uuid())
+  eventId    String?
+  userId     String?
+  agentName  String?
+  action     String
+  entityType String
+  entityId   String?
+  details    Json?
+  severity   ActivitySeverityType @default(INFO)
+  createdAt  DateTime             @default(now())
+
+  event Event? @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  user  User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([eventId, createdAt])
+  @@index([agentName])
+  @@map("activity_logs")
+}
+
+enum ActivitySeverityType {
+  INFO
+  WARNING
+  ERROR
+  SUCCESS
+}
+
+// -----------------------------------------------------------------------------
+// 11. Integrations (Connection State & Secrets)
+// -----------------------------------------------------------------------------
+model Integration {
+  id          String   @id @default(uuid())
+  provider    String   @unique
+  isConnected Boolean  @default(false)
+  config      Json?
+  lastSyncAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("integrations")
+}
+
+// -----------------------------------------------------------------------------
+// 12. App Settings
+// -----------------------------------------------------------------------------
+model Setting {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  value       Json
+  description String?
+  isSecret    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("settings")
+}
