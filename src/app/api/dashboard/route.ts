@@ -112,8 +112,19 @@ export async function GET() {
           metrics = countsResult[0];
         }
         recentEvents = events;
-      } catch {
-        // Fallback to parallel count queries if raw query fails
+      } catch (rawErr: unknown) {
+        const msg = rawErr instanceof Error ? rawErr.message : String(rawErr);
+        const name = rawErr instanceof Error ? rawErr.name : "";
+        // Do not retry all 8 queries if the database itself is unreachable
+        if (
+          name === "PrismaClientInitializationError" ||
+          msg.includes("ENOTFOUND") ||
+          msg.includes("ECONNREFUSED") ||
+          msg.includes("Can't reach database server")
+        ) {
+          throw rawErr;
+        }
+        // Fallback to parallel count queries if raw query fails for syntax/schema reasons
         const [
           eventCount,
           taskCount,
