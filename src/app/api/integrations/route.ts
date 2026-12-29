@@ -8,6 +8,11 @@ import { logActivity } from "@/utils/activity";
 
 export const dynamic = "force-dynamic";
 
+// Short 60s TTL cache for external email credential verification to avoid
+// synchronous external API round-trips on every /integrations page load.
+let emailVerifyCache: { ok: boolean; message: string; provider: string; expiresAt: number } | null = null;
+const EMAIL_VERIFY_TTL_MS = 60_000;
+
 export async function GET() {
   try {
     const env = getEnv();
@@ -71,7 +76,22 @@ export async function GET() {
         emailStatus = "not_configured";
         emailDetails = `API key missing in .env for ${env.EMAIL_INTEGRATION_PROVIDER}`;
       } else {
-        const verifyResult = await emailService.verifyCredentials();
+        const now = Date.now();
+        let verifyResult: { ok: boolean; message: string };
+        if (
+          emailVerifyCache &&
+          emailVerifyCache.provider === env.EMAIL_INTEGRATION_PROVIDER &&
+          now < emailVerifyCache.expiresAt
+        ) {
+          verifyResult = { ok: emailVerifyCache.ok, message: emailVerifyCache.message };
+        } else {
+          verifyResult = await emailService.verifyCredentials();
+          emailVerifyCache = {
+            ...verifyResult,
+            provider: env.EMAIL_INTEGRATION_PROVIDER,
+            expiresAt: now + EMAIL_VERIFY_TTL_MS,
+          };
+        }
         if (verifyResult.ok) {
           emailStatus = "connected";
           emailDetails = `Authenticated & live dispatch ready (${env.EMAIL_FROM})`;

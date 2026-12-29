@@ -81,7 +81,7 @@ export default function IntegrationsPage() {
     refetch: refetchInt,
   } = useApi<IntegrationsApiResponse>("/api/integrations");
 
-  const { refetch: refetchSet } = useApi<SettingsApiResponse>("/api/settings");
+  const { refetch: refetchSet } = useApi<SettingsApiResponse>("/api/settings", { autoFetch: false });
 
   const [activeTab, setActiveTab] = useState<string>("integrations");
 
