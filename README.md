@@ -300,4 +300,4 @@ Distributed under the MIT License. See [`LICENSE`](./LICENSE) for details.
 
 ---
 
-<p align="center">Built by <a href="https://github.com/<your-username>">&lt;your-name&gt;</a></p>
+<p align="center">Built by <a href="https://github.com/<your-username>">&lt;Piyush Ranjan Das&gt;</a></p>
