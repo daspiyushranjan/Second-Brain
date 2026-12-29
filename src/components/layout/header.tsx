@@ -7,13 +7,31 @@ export function Header({ onOpenMobileMenu }: { onOpenMobileMenu?: () => void }) 
   const [healthStatus, setHealthStatus] = useState<string>("checking");
 
   useEffect(() => {
+    const CACHE_KEY = "sb_health_cache_v1";
+    const TTL_MS = 30_000;
+
+    try {
+      const cached = sessionStorage.getItem(CACHE_KEY);
+      if (cached) {
+        const parsed = JSON.parse(cached) as { status: string; expiresAt: number };
+        if (Date.now() < parsed.expiresAt) {
+          setHealthStatus(parsed.status);
+          return;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
     fetch("/api/health")
       .then((res) => res.json())
       .then((data) => {
-        if (data.status === "healthy") {
-          setHealthStatus("healthy");
-        } else {
-          setHealthStatus("degraded");
+        const nextStatus = data.status === "healthy" ? "healthy" : "degraded";
+        setHealthStatus(nextStatus);
+        try {
+          sessionStorage.setItem(CACHE_KEY, JSON.stringify({ status: nextStatus, expiresAt: Date.now() + TTL_MS }));
+        } catch {
+          // Ignore storage errors
         }
       })
       .catch(() => {
