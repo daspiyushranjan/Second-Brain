@@ -134,14 +134,6 @@ export function Sidebar({ mobileOpen = false, onCloseMobile }: { mobileOpen?: bo
             );
           })}
         </nav>
-
-        {/* Footer System Status */}
-        <div className="p-4 border-t border-surface-800 text-xs">
-          <div className="flex items-center gap-2 text-surface-400">
-            <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span className="text-[11px] font-medium">System Online (Loop 2)</span>
-          </div>
-        </div>
       </aside>
     </>
   );
